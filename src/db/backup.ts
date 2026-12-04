@@ -1,8 +1,11 @@
 // 데이터 백업: JSON 은 내보내기/가져오기, CSV 는 내보내기 전용(엑셀 확인용)
+import { gamesDetail } from '../domain/games'
 import { matchLabel, sortMatches } from '../domain/summary'
 import { db } from './db'
 import { setSetting } from './repo'
 import {
+  EVENT_KINDS,
+  OUTCOMES,
   RESULT_LABEL,
   SCHEMA_VERSION,
   STAGES,
@@ -71,11 +74,22 @@ export function parseBackup(text: string): BackupFile {
     // v2: 대회 종료 여부 추가
     backup.events = backup.events.map((e) => ({ ...e, closed: e?.closed ?? false }))
   }
+  if (backup.schemaVersion < 3) {
+    // v3: Bo3 게임 기록, 팀 결과, 대회 종류 추가
+    backup.matches = backup.matches.map((m) => ({
+      ...m,
+      games: m?.games ?? [],
+      teamResult: m?.teamResult ?? null,
+    }))
+    backup.events = backup.events.map((e) => ({ ...e, kind: e?.kind ?? 'single' }))
+  }
   backup.schemaVersion = SCHEMA_VERSION
   // 가져오기는 기존 기록을 모두 지우므로, 화면이 깨질 만한 레코드가 있으면 미리 거부한다
   const ok =
     backup.decks.every((d) => isStr(d?.id) && isStr(d.name)) &&
-    backup.events.every((e) => isStr(e?.id) && isStr(e.date) && isStr(e.myDeckId)) &&
+    backup.events.every(
+      (e) => isStr(e?.id) && isStr(e.date) && isStr(e.myDeckId) && EVENT_KINDS.includes(e.kind),
+    ) &&
     backup.lossTags.every((t) => isStr(t?.id) && isStr(t.label)) &&
     backup.matches.every(
       (m) =>
@@ -84,7 +98,10 @@ export function parseBackup(text: string): BackupFile {
         isStr(m.myDeckId) &&
         STAGES.includes(m.stage) &&
         Object.hasOwn(RESULT_LABEL, m.result) &&
-        Array.isArray(m.lossTagIds),
+        Array.isArray(m.lossTagIds) &&
+        Array.isArray(m.games) &&
+        m.games.every((g) => OUTCOMES.includes(g?.result)) &&
+        (m.teamResult === null || OUTCOMES.includes(m.teamResult)),
     )
   if (!ok) throw new Error('백업 파일의 일부 기록이 손상되어 가져올 수 없습니다')
   return backup
@@ -117,7 +134,7 @@ export async function buildCsv(): Promise<string> {
 
   const header = [
     '날짜', '유형', '대회', '매장', '포맷', '라운드', '형식',
-    '내 덱', '상대 덱', '선후공', '결과', '패배 원인', '메모',
+    '내 덱', '상대 덱', '선후공', '결과', '게임 기록', '팀 결과', '패배 원인', '메모',
   ]
   const ordered = sortMatches(matches).sort(
     (a, b) => a.date.localeCompare(b.date) || (a.eventId ?? '').localeCompare(b.eventId ?? ''),
@@ -126,7 +143,7 @@ export async function buildCsv(): Promise<string> {
     const ev = m.eventId ? eventById.get(m.eventId) : undefined
     return [
       m.date,
-      ev ? '대회' : '친선',
+      ev ? (ev.kind === 'team' ? '팀전' : '대회') : '친선',
       ev?.name ?? '',
       ev?.store ?? '',
       m.format,
@@ -136,6 +153,8 @@ export async function buildCsv(): Promise<string> {
       m.oppDeckId ? (deckName.get(m.oppDeckId) ?? '') : '',
       m.turnOrder ? TURN_LABEL[m.turnOrder] : '',
       RESULT_LABEL[m.result],
+      gamesDetail(m.games),
+      m.teamResult ? RESULT_LABEL[m.teamResult] : '',
       m.lossTagIds.map((id) => tagLabel.get(id) ?? '').filter(Boolean).join(' / '),
       m.memo,
     ]

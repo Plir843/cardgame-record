@@ -14,18 +14,29 @@ import {
   STAGES,
   type Deck,
   type EventRecord,
+  type Game,
   type ID,
   type LossTag,
   type Match,
   type MatchFormat,
+  type Outcome,
   type Result,
   type Stage,
   type TurnOrder,
 } from '../../db/schema'
 import { rankOpponentDecks } from '../../domain/deckRanking'
+import {
+  gameScore,
+  gamesDetail,
+  gamesMarks,
+  isBo3Finished,
+  matchResultFromGames,
+  nextGameTurn,
+} from '../../domain/games'
 import { defaultFormat, matchLabel } from '../../domain/summary'
 import { todayStr } from '../../lib/date'
 import { MyDeckSelect } from '../decks/MyDeckSelect'
+import { GamesEditor } from './GamesEditor'
 import { OpponentPicker } from './OpponentPicker'
 
 const isStage = (v: string | null): v is Stage => STAGES.includes(v as Stage)
@@ -76,11 +87,20 @@ interface FormProps {
   lossTags: LossTag[]
 }
 
+
+const TEAM_OPTIONS = [
+  { value: 'win', label: '팀 승' },
+  { value: 'loss', label: '팀 패' },
+  { value: 'draw', label: '팀 무' },
+  { value: 'later', label: '나중에' },
+] as const
+
 function MatchForm({ existing, event, initialStage, decks, matches, lossTags }: FormProps) {
   const navigate = useNavigate()
   const toast = useToast()
   const backTo = event ? `/events/${event.id}` : '/'
   const eventMatches = event ? matches.filter((m) => m.eventId === event.id) : []
+  const isTeam = event?.kind === 'team'
 
   const [stage, setStage] = useState<Stage>(initialStage)
   const [matchFormat, setMatchFormat] = useState<MatchFormat>(
@@ -89,8 +109,11 @@ function MatchForm({ existing, event, initialStage, decks, matches, lossTags }: 
   const [oppDeckId, setOppDeckId] = useState<ID | null | undefined>(
     existing ? existing.oppDeckId : undefined,
   )
+  // 새 Bo3 입력 중에는 '지금 기록할 게임'의 선후공이다
   const [turnOrder, setTurnOrder] = useState<TurnOrder | null>(existing?.turnOrder ?? null)
   const [result, setResult] = useState<Result | null>(existing?.result ?? null)
+  const [games, setGames] = useState<Game[]>(existing?.games ?? [])
+  const [teamResult, setTeamResult] = useState<Outcome | null>(existing?.teamResult ?? null)
   const [lossTagIds, setLossTagIds] = useState<ID[]>(existing?.lossTagIds ?? [])
   const [memo, setMemo] = useState(existing?.memo ?? '')
   const [memoOpen, setMemoOpen] = useState(!!existing)
@@ -120,14 +143,24 @@ function MatchForm({ existing, event, initialStage, decks, matches, lossTags }: 
 
   const ranked = useMemo(() => rankOpponentDecks(decks, matches), [decks, matches])
   const activeTags = lossTags.filter((t) => !t.archived)
+  const isBo3 = matchFormat === 'bo3'
+  /** 새 기록의 Bo3: 하단 승/패 버튼이 게임 하나씩 기록한다 */
+  const liveBo3 = !existing && isBo3
+  /** 수정 화면에서 게임 기록이 있는 Bo3: 매치 결과·선후공을 게임으로 정한다 */
+  const editGames = !!existing && isBo3 && games.length > 0
   const hasDeck = !!event || !!myDeckId
   const canSave = hasDeck && oppDeckId !== undefined && turnOrder !== null
 
   // ── 새 기록: 결과 버튼을 누르는 순간 저장한다 ──
   const finish = (m: Match) => {
     navigate(backTo, { replace: true })
+    const parts = [
+      `${matchLabel(m)} ${RESULT_LABEL[m.result]}`,
+      m.games.length > 0 && gamesMarks(m.games),
+      m.teamResult && `팀 ${RESULT_LABEL[m.teamResult]}`,
+    ]
     toast({
-      message: `${matchLabel(m)} ${RESULT_LABEL[m.result]} 저장됨`,
+      message: `${parts.filter(Boolean).join(' · ')} 저장됨`,
       actionLabel: '되돌리기',
       onAction: async () => {
         await deleteMatch(m.id)
@@ -135,7 +168,7 @@ function MatchForm({ existing, event, initialStage, decks, matches, lossTags }: 
     })
   }
 
-  const save = async (res: Result) => {
+  const save = async (res: Result, gameList: Game[] = []) => {
     if (busy) return
     setBusy(true)
     const isBye = res === 'bye'
@@ -146,8 +179,12 @@ function MatchForm({ existing, event, initialStage, decks, matches, lossTags }: 
         stage,
         matchFormat,
         oppDeckId: isBye ? null : (oppDeckId ?? null),
-        turnOrder: isBye ? null : turnOrder,
+        // Bo3 는 1게임 선후공을 매치의 선후공으로 둔다
+        turnOrder: isBye ? null : (gameList[0]?.turnOrder ?? turnOrder),
         result: res,
+        games: isBye ? [] : gameList,
+        // 팀전 부전승은 팀 부전승으로 보고 팀 승으로 둔다
+        teamResult: isTeam ? (isBye ? (teamResult ?? 'win') : teamResult) : null,
         memo: memo.trim(),
         date,
         myDeckId: myDeckId ?? undefined,
@@ -161,6 +198,32 @@ function MatchForm({ existing, event, initialStage, decks, matches, lossTags }: 
     else finish(m)
   }
 
+  // ── 새 Bo3: 게임 하나씩 기록하고, 한쪽이 2승하면(또는 3게임이면) 저장한다 ──
+  const recordGame = (r: Outcome) => {
+    if (busy || !canSave) return
+    const game: Game = { turnOrder, result: r }
+    const next = [...games, game]
+    if (isBo3Finished(next)) {
+      void save(matchResultFromGames(next) ?? r, next)
+      return
+    }
+    setGames(next)
+    setTurnOrder(nextGameTurn(game))
+  }
+
+  const undoGame = () => {
+    const last = games[games.length - 1]
+    if (!last) return
+    setGames(games.slice(0, -1))
+    setTurnOrder(last.turnOrder)
+  }
+
+  /** 시간 종료 등으로 2승 전에 끝난 Bo3 를 지금까지의 게임으로 저장한다 */
+  const saveGamesNow = () => {
+    const res = matchResultFromGames(games)
+    if (res) void save(res, games)
+  }
+
   const chooseLossTag = async (tagId: ID | null) => {
     if (!savedLoss) return
     // 태그와 바깥 영역을 연달아 눌러도 한 번만 처리한다
@@ -171,20 +234,23 @@ function MatchForm({ existing, event, initialStage, decks, matches, lossTags }: 
   }
 
   // ── 기존 기록 수정 ──
-  const editValid = result === 'bye' || (result !== null && turnOrder !== null)
+  const effectiveResult: Result | null = editGames ? matchResultFromGames(games) : result
+  const isBye = effectiveResult === 'bye'
+  const editValid = editGames || isBye || (effectiveResult !== null && turnOrder !== null)
 
   const saveEdit = async () => {
-    if (!existing || !result || busy) return
+    if (!existing || !effectiveResult || busy) return
     setBusy(true)
-    const isBye = result === 'bye'
     try {
       await updateMatch(existing.id, {
         stage,
         matchFormat,
         oppDeckId: isBye ? null : (oppDeckId ?? null),
-        turnOrder: isBye ? null : turnOrder,
-        result,
-        lossTagIds: result === 'loss' ? lossTagIds : [],
+        turnOrder: isBye ? null : editGames ? games[0].turnOrder : turnOrder,
+        result: effectiveResult,
+        games: isBo3 && !isBye ? games : [],
+        teamResult: isTeam ? (isBye ? (teamResult ?? 'win') : teamResult) : null,
+        lossTagIds: effectiveResult === 'loss' ? lossTagIds : [],
         memo: memo.trim(),
         ...(event || !myDeckId ? {} : { date, myDeckId }),
       })
@@ -212,10 +278,15 @@ function MatchForm({ existing, event, initialStage, decks, matches, lossTags }: 
   const toggleTag = (id: ID) =>
     setLossTagIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]))
 
-  const isBye = result === 'bye'
+  const turnTitle = liveBo3
+    ? `${games.length + 1}게임 선후공`
+    : isBo3
+      ? '선후공 (1게임 기준)'
+      : '선후공'
+  const score = gameScore(games)
 
   return (
-    <div className={`mx-auto max-w-md ${existing ? 'pb-32' : 'pb-64'}`}>
+    <div className={`mx-auto max-w-md ${existing ? 'pb-32' : 'pb-72'}`}>
       <PageHeader
         title={existing ? `${title} 수정` : `${title} 기록`}
         subtitle={event?.name}
@@ -267,31 +338,50 @@ function MatchForm({ existing, event, initialStage, decks, matches, lossTags }: 
 
         <section>
           <h2 className={sectionTitleCls}>형식</h2>
-          <Segmented
-            label="형식"
-            options={[
-              { value: 'bo1', label: '단판' },
-              { value: 'bo3', label: 'Bo3' },
-            ]}
-            value={matchFormat}
-            onChange={setMatchFormat}
-          />
+          {liveBo3 && games.length > 0 ? (
+            // 게임을 기록하는 중에는 형식을 바꾸지 않는다 (게임 기록이 사라지므로)
+            <p className="flex h-12 items-center text-[15px] text-ink-2">Bo3 진행 중</p>
+          ) : (
+            <Segmented
+              label="형식"
+              options={[
+                { value: 'bo1', label: '단판' },
+                { value: 'bo3', label: 'Bo3' },
+              ]}
+              value={matchFormat}
+              onChange={setMatchFormat}
+            />
+          )}
         </section>
+
+        {existing && isBo3 && !isBye && (
+          <section>
+            <h2 className={sectionTitleCls}>게임</h2>
+            <GamesEditor games={games} onChange={setGames} firstTurn={turnOrder} />
+          </section>
+        )}
 
         {existing && (
           <section>
             <h2 className={sectionTitleCls}>결과</h2>
-            <Segmented
-              label="결과"
-              options={[
-                { value: 'win', label: '승' },
-                { value: 'loss', label: '패' },
-                { value: 'draw', label: '무' },
-                ...(event ? [{ value: 'bye' as const, label: '부전승' }] : []),
-              ]}
-              value={result}
-              onChange={setResult}
-            />
+            {editGames ? (
+              <p className="text-[16px] font-semibold">
+                {effectiveResult && RESULT_LABEL[effectiveResult]} ({score.wins}-{score.losses})
+                <span className="ml-2 text-[13px] font-normal text-ink-2">게임 기록으로 판정</span>
+              </p>
+            ) : (
+              <Segmented
+                label="결과"
+                options={[
+                  { value: 'win', label: '승' },
+                  { value: 'loss', label: '패' },
+                  { value: 'draw', label: '무' },
+                  ...(event ? [{ value: 'bye' as const, label: '부전승' }] : []),
+                ]}
+                value={result}
+                onChange={setResult}
+              />
+            )}
           </section>
         )}
 
@@ -302,25 +392,40 @@ function MatchForm({ existing, event, initialStage, decks, matches, lossTags }: 
               <OpponentPicker decks={decks} ranked={ranked} value={oppDeckId} onChange={setOppDeckId} />
             </section>
 
-            <section>
-              <h2 className={sectionTitleCls}>
-                선후공{matchFormat === 'bo3' && ' (1게임 기준)'}
-              </h2>
-              <Segmented
-                label="선후공"
-                size="lg"
-                options={[
-                  { value: 'first', label: '선공' },
-                  { value: 'second', label: '후공' },
-                ]}
-                value={turnOrder}
-                onChange={setTurnOrder}
-              />
-            </section>
+            {!editGames && (
+              <section>
+                <h2 className={sectionTitleCls}>{turnTitle}</h2>
+                <Segmented
+                  label="선후공"
+                  size="lg"
+                  options={[
+                    { value: 'first', label: '선공' },
+                    { value: 'second', label: '후공' },
+                  ]}
+                  value={turnOrder}
+                  onChange={setTurnOrder}
+                />
+                {liveBo3 && games.length > 0 && (
+                  <p className="mt-2 text-[13px] text-ink-2">직전 게임에서 진 쪽이 선공으로 미리 골라져 있습니다.</p>
+                )}
+              </section>
+            )}
+
+            {isTeam && (
+              <section>
+                <h2 className={sectionTitleCls}>팀 결과</h2>
+                <Segmented
+                  label="팀 결과"
+                  options={[...TEAM_OPTIONS]}
+                  value={teamResult ?? 'later'}
+                  onChange={(v) => setTeamResult(v === 'later' ? null : v)}
+                />
+              </section>
+            )}
           </>
         )}
 
-        {existing && result === 'loss' && activeTags.length > 0 && (
+        {existing && effectiveResult === 'loss' && activeTags.length > 0 && (
           <section>
             <h2 className={sectionTitleCls}>패배 원인 (여러 개 선택 가능)</h2>
             <div className="flex flex-wrap gap-2">
@@ -370,7 +475,22 @@ function MatchForm({ existing, event, initialStage, decks, matches, lossTags }: 
             </button>
           ) : (
             <>
-              {!canSave && (
+              {liveBo3 && games.length > 0 && (
+                <div className="flex items-center gap-2">
+                  <p className="min-w-0 flex-1 truncate text-[16px] font-semibold tabular-nums">
+                    {score.wins}-{score.losses}
+                    <span className="ml-2 font-medium text-ink-2">{gamesDetail(games)}</span>
+                  </p>
+                  <button
+                    type="button"
+                    className="h-10 shrink-0 rounded-lg px-2 text-[14px] font-medium text-ink-2 active:bg-surface-2"
+                    onClick={undoGame}
+                  >
+                    직전 게임 취소
+                  </button>
+                </div>
+              )}
+              {!canSave ? (
                 <p className="text-center text-[13px] text-ink-2">
                   {!hasDeck
                     ? '내 덱을 고르세요'
@@ -378,23 +498,48 @@ function MatchForm({ existing, event, initialStage, decks, matches, lossTags }: 
                       ? '상대 덱을 고르세요'
                       : '선공/후공을 고르세요'}
                 </p>
+              ) : (
+                liveBo3 && (
+                  <p className="text-center text-[13px] text-ink-2">{games.length + 1}게임 결과를 누르세요</p>
+                )
               )}
-              <div className={`grid gap-2 ${event ? 'grid-cols-2' : 'grid-cols-1'}`}>
-                <button type="button" className={ghostBtnCls} disabled={!canSave || busy} onClick={() => void save('draw')}>
-                  무승부
-                </button>
-                {event && (
-                  <button type="button" className={ghostBtnCls} disabled={busy} onClick={() => void save('bye')}>
-                    부전승
+              {liveBo3 ? (
+                <div className={`grid gap-2 ${event && games.length === 0 ? 'grid-cols-3' : 'grid-cols-2'}`}>
+                  <button type="button" className={ghostBtnCls} disabled={!canSave || busy} onClick={() => recordGame('draw')}>
+                    게임 무
                   </button>
-                )}
-              </div>
+                  <button
+                    type="button"
+                    className={ghostBtnCls}
+                    disabled={games.length === 0 || busy}
+                    onClick={saveGamesNow}
+                  >
+                    여기까지 저장
+                  </button>
+                  {event && games.length === 0 && (
+                    <button type="button" className={ghostBtnCls} disabled={busy} onClick={() => void save('bye')}>
+                      부전승
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className={`grid gap-2 ${event ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                  <button type="button" className={ghostBtnCls} disabled={!canSave || busy} onClick={() => void save('draw')}>
+                    무승부
+                  </button>
+                  {event && (
+                    <button type="button" className={ghostBtnCls} disabled={busy} onClick={() => void save('bye')}>
+                      부전승
+                    </button>
+                  )}
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-3">
                 <button
                   type="button"
                   className="h-20 rounded-2xl bg-win text-[28px] font-bold text-win-ink active:opacity-80 disabled:opacity-35"
                   disabled={!canSave || busy}
-                  onClick={() => void save('win')}
+                  onClick={() => (liveBo3 ? recordGame('win') : void save('win'))}
                 >
                   승
                 </button>
@@ -402,7 +547,7 @@ function MatchForm({ existing, event, initialStage, decks, matches, lossTags }: 
                   type="button"
                   className="h-20 rounded-2xl bg-loss text-[28px] font-bold text-loss-ink active:opacity-80 disabled:opacity-35"
                   disabled={!canSave || busy}
-                  onClick={() => void save('loss')}
+                  onClick={() => (liveBo3 ? recordGame('loss') : void save('loss'))}
                 >
                   패
                 </button>

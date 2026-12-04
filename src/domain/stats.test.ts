@@ -18,7 +18,7 @@ describe('computeStats', () => {
     expect(s.overall).toEqual({ win: 1, loss: 0, draw: 1 })
   })
 
-  it('선공/후공 승률은 단판만 집계하고 Bo3 는 따로 센다', () => {
+  it('게임 기록이 없는 Bo3 는 선후공 통계에서 빼고 개수만 센다', () => {
     const s = computeStats([
       makeMatch({ turnOrder: 'first', result: 'win' }),
       makeMatch({ turnOrder: 'second', result: 'loss' }),
@@ -28,8 +28,48 @@ describe('computeStats', () => {
     expect(s.first).toEqual({ win: 1, loss: 0, draw: 0 })
     expect(s.second).toEqual({ win: 0, loss: 1, draw: 0 })
     expect(s.bo3).toEqual({ win: 1, loss: 1, draw: 0 })
+    expect(s.bo3WithoutGames).toBe(2)
     // 덱별·상성 통계에는 Bo3 도 1판으로 들어간다
     expect(s.overall).toEqual({ win: 2, loss: 2, draw: 0 })
+  })
+
+  it('Bo3 게임 기록은 게임마다 1판으로 선후공 통계에 넣는다', () => {
+    const s = computeStats([
+      makeMatch({ turnOrder: 'first', result: 'win' }), // 단판 선공 승
+      makeMatch({
+        matchFormat: 'bo3',
+        turnOrder: 'first',
+        result: 'win',
+        games: [
+          { turnOrder: 'first', result: 'win' },
+          { turnOrder: 'second', result: 'loss' },
+          { turnOrder: 'first', result: 'win' },
+        ],
+      }),
+      makeMatch({
+        matchFormat: 'bo3',
+        turnOrder: 'second',
+        result: 'loss',
+        games: [
+          { turnOrder: 'second', result: 'loss' },
+          { turnOrder: null, result: 'draw' }, // 선후공 모름 → 제외
+          { turnOrder: 'first', result: 'loss' },
+        ],
+      }),
+    ])
+    expect(s.first).toEqual({ win: 3, loss: 1, draw: 0 })
+    expect(s.second).toEqual({ win: 0, loss: 2, draw: 0 })
+    expect(s.bo3WithoutGames).toBe(0)
+    // 덱별 통계는 매치 단위 그대로
+    expect(s.overall).toEqual({ win: 2, loss: 1, draw: 0 })
+  })
+
+  it('팀전의 내 경기는 개인전과 똑같이 센다 (팀 결과와 무관)', () => {
+    const s = computeStats([
+      makeMatch({ result: 'loss', teamResult: 'win' }),
+      makeMatch({ result: 'win', teamResult: 'loss' }),
+    ])
+    expect(s.overall).toEqual({ win: 1, loss: 1, draw: 0 })
   })
 
   it('상대 덱을 모르면 UNKNOWN_DECK 으로 묶는다', () => {

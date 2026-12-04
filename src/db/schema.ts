@@ -9,6 +9,16 @@ export type Stage = 'swiss' | 'top16' | 'top8' | 'semi' | 'final'
 export type MatchFormat = 'bo1' | 'bo3'
 export type TurnOrder = 'first' | 'second'
 export type Result = 'win' | 'loss' | 'draw' | 'bye'
+/** 게임 한 판 또는 팀 결과 (부전승 없음) */
+export type Outcome = 'win' | 'loss' | 'draw'
+/** 개인전 / 팀전 */
+export type EventKind = 'single' | 'team'
+
+/** Bo3 안의 게임 한 판 */
+export interface Game {
+  turnOrder: TurnOrder | null
+  result: Outcome
+}
 
 export interface Deck {
   id: ID
@@ -31,6 +41,8 @@ export interface EventRecord {
   store: string
   /** 'BT23' 같은 포맷 (없으면 빈 문자열) */
   format: string
+  /** 개인전 / 팀전. 스키마 v3 에서 추가 */
+  kind: EventKind
   myDeckId: ID
   /** 최종 순위와 참가자 수는 직접 입력한다 */
   finalRank: number | null
@@ -62,7 +74,12 @@ export interface Match {
   oppDeckId: ID | null
   /** Bo3 는 1게임 기준 */
   turnOrder: TurnOrder | null
+  /** 매치 결과. Bo3 에 게임 기록이 있으면 게임으로 판정한 값을 저장해 둔다 */
   result: Result
+  /** Bo3 게임별 기록. 단판과 게임 기록이 없는 Bo3 는 빈 배열. 스키마 v3 에서 추가 */
+  games: Game[]
+  /** 팀전의 팀 결과. 개인전·단독 기록이거나 아직 모르면 null. 스키마 v3 에서 추가 */
+  teamResult: Outcome | null
   lossTagIds: ID[]
   memo: string
   createdAt: number
@@ -85,8 +102,12 @@ export interface Setting {
  * 스키마 버전 기록
  * - v1: 최초
  * - v2: EventRecord.closed 추가 (기존 대회는 false)
+ * - v3: Match.games·teamResult, EventRecord.kind 추가 (기존 기록은 [], null, 'single')
  */
-export const SCHEMA_VERSION = 2
+export const SCHEMA_VERSION = 3
+
+export const OUTCOMES: Outcome[] = ['win', 'loss', 'draw']
+export const EVENT_KINDS: EventKind[] = ['single', 'team']
 
 export const STAGES: Stage[] = ['swiss', 'top16', 'top8', 'semi', 'final']
 export const TOP_STAGES: Stage[] = ['top16', 'top8', 'semi', 'final']

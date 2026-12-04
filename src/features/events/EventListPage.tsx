@@ -110,13 +110,21 @@ function EventCard({
   deckName: string
   isToday: boolean
 }) {
-  const summary = summarizeEvent(matches)
-  const next = nextAction(matches, event.closed)
-  const meta = [formatDate(event.date), event.store, event.format].filter(Boolean).join(' · ')
+  const isTeam = event.kind === 'team'
+  const summary = summarizeEvent(matches, event.kind)
+  const next = nextAction(matches, event.closed, event.kind)
+  const meta = [formatDate(event.date), isTeam && '팀전', event.store, event.format]
+    .filter(Boolean)
+    .join(' · ')
+  // 팀전은 팀 전적을 크게, 내 개인 전적을 작게 보여준다
+  const mainRecord = summary.team ?? summary.total
   const sub = [
-    summary.topLabel && `예선 ${recordShort(summary.swiss)} · ${summary.topLabel}`,
+    isTeam && matches.length > 0 && `개인 ${recordShort(summary.total)}`,
+    summary.topLabel && `예선 ${recordShort(summary.teamSwiss ?? summary.swiss)} · ${summary.topLabel}`,
     event.finalRank &&
-      (event.participants ? `${event.finalRank}위/${event.participants}명` : `${event.finalRank}위`),
+      (event.participants
+        ? `${event.finalRank}위/${event.participants}${isTeam ? '팀' : '명'}`
+        : `${event.finalRank}위`),
   ]
     .filter(Boolean)
     .join(' · ')
@@ -131,7 +139,7 @@ function EventCard({
         </div>
         <div className="shrink-0 text-right">
           <p className="text-[20px] font-bold tabular-nums">
-            {matches.length > 0 ? recordText(summary.total) : '기록 전'}
+            {matches.length === 0 ? '기록 전' : `${isTeam ? '팀 ' : ''}${recordText(mainRecord)}`}
           </p>
           {sub && <p className="mt-0.5 text-[13px] text-ink-2">{sub}</p>}
         </div>

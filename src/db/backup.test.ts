@@ -57,3 +57,22 @@ describe('parseBackup', () => {
     expect(() => parse({ ...valid(), ...patch })).toThrow('손상')
   })
 })
+
+describe('parseBackup v2 → v3', () => {
+  it('경기에 games: [], teamResult: null, 대회에 kind: single 을 채운다', () => {
+    const { games: _g, teamResult: _t, ...v2Match } = makeMatch()
+    const { kind: _k, ...v2Event } = makeEvent()
+    const parsed = parse({ ...valid(), schemaVersion: 2, matches: [v2Match], events: [v2Event] })
+    expect(parsed.schemaVersion).toBe(SCHEMA_VERSION)
+    expect(parsed.matches[0]).toEqual({ ...v2Match, games: [], teamResult: null })
+    expect(parsed.events[0]).toEqual({ ...v2Event, kind: 'single' })
+  })
+
+  it.each([
+    ['게임 결과가 이상한 경기', { matches: [{ ...makeMatch(), games: [{ turnOrder: 'first', result: 'bye' }] }] }],
+    ['팀 결과가 이상한 경기', { matches: [{ ...makeMatch(), teamResult: 'bye' }] }],
+    ['종류가 이상한 대회', { events: [{ ...makeEvent(), kind: 'duo' }] }],
+  ])('%s 이 있으면 거부한다', (_label, patch) => {
+    expect(() => parse({ ...valid(), ...patch })).toThrow('손상')
+  })
+})

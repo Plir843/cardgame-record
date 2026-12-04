@@ -1,11 +1,12 @@
 import { useState, type FormEvent } from 'react'
 import { Navigate, useNavigate, useParams } from 'react-router'
 import { PageHeader } from '../../components/PageHeader'
+import { Segmented } from '../../components/Segmented'
 import { inputCls, primaryBtnCls, sectionTitleCls } from '../../components/styles'
 import { useToast } from '../../components/toast-context'
 import { useDecks, useEvents } from '../../db/hooks'
 import { createEvent, updateEvent } from '../../db/repo'
-import type { Deck, EventRecord, ID } from '../../db/schema'
+import type { Deck, EventKind, EventRecord, ID } from '../../db/schema'
 import { todayStr } from '../../lib/date'
 import { MyDeckSelect } from '../decks/MyDeckSelect'
 
@@ -40,6 +41,8 @@ function EventForm({
   const [date, setDate] = useState(existing?.date ?? todayStr())
   const [store, setStore] = useState(seed?.store ?? '')
   const [format, setFormat] = useState(seed?.format ?? '')
+  // 대회 종류도 직전 대회와 같게 시작한다
+  const [kind, setKind] = useState<EventKind>(seed?.kind ?? 'single')
   const [myDeckId, setMyDeckId] = useState<ID | null>(() => {
     const id = seed?.myDeckId
     if (!id) return null
@@ -56,7 +59,7 @@ function EventForm({
     e.preventDefault()
     if (!myDeckId || saving) return
     setSaving(true)
-    const input = { name: name.trim() || autoName, date, store, format, myDeckId }
+    const input = { name: name.trim() || autoName, date, store, format, kind, myDeckId }
     try {
       if (existing) {
         await updateEvent(existing.id, input)
@@ -75,6 +78,24 @@ function EventForm({
     <form onSubmit={submit} className="mx-auto max-w-md pb-32">
       <PageHeader title={existing ? '대회 수정' : '새 대회'} backTo={backTo} />
       <div className="space-y-5 px-4 pt-2">
+        <section>
+          <h2 className={sectionTitleCls}>대회 종류</h2>
+          <Segmented
+            label="대회 종류"
+            options={[
+              { value: 'single', label: '개인전' },
+              { value: 'team', label: '팀전' },
+            ]}
+            value={kind}
+            onChange={setKind}
+          />
+          {kind === 'team' && (
+            <p className="mt-2 text-[13px] text-ink-2">
+              라운드마다 내 경기와 함께 팀 승패를 기록합니다. 본선 진출은 팀 결과로 판단합니다.
+            </p>
+          )}
+        </section>
+
         <section>
           <h2 className={sectionTitleCls}>사용 덱</h2>
           <MyDeckSelect decks={decks} value={myDeckId} onChange={setMyDeckId} />

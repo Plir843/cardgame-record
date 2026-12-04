@@ -10,16 +10,18 @@ Vite, React, TypeScript, Tailwind CSS v4, Dexie(IndexedDB), react-router(HashRou
 
 ## 구조
 - `src/db/schema.ts` 데이터 모델, `src/db/db.ts` Dexie 스키마(버전별), `src/db/repo.ts` 모든 쓰기 함수, `src/db/hooks.ts` 읽기용 실시간 쿼리, `src/db/backup.ts` JSON/CSV
-- `src/domain/` 순수 함수: `stats.ts`(통계), `summary.ts`(대회 요약·다음 라운드·공유 텍스트), `deckRanking.ts`(상대 덱 빠른 선택 순서)
+- `src/domain/` 순수 함수: `stats.ts`(통계), `summary.ts`(대회 요약·다음 라운드·공유 텍스트), `games.ts`(Bo3 게임 판정·다음 게임 선후공·○×△ 표시), `deckRanking.ts`(상대 덱 빠른 선택 순서)
 - `src/features/` 화면: events(대회), matches(라운드 입력/수정), stats, decks, settings
 - `src/components/` 공통 UI
 - `src/lib/theme.ts` 화면 테마(시스템/라이트/다크). 첫 화면 번쩍임을 막으려고 localStorage 에 저장하고, `index.html` 인라인 스크립트가 같은 규칙으로 먼저 적용한다. 다크 색상은 `index.css` 두 곳에 같은 값으로 있다.
 
 ## 핵심 규칙 (데이터)
 - 대회(EventRecord) 안에 라운드(Match)를 추가한다. `eventId` 가 null 인 Match 는 단독(친선) 기록.
-- 단판/Bo3 는 라운드마다 설정. 기본값은 예선·16강·8강 단판, 4강·결승 Bo3. Bo3 는 매치 결과와 1게임 선후공만 기록.
+- 단판/Bo3 는 라운드마다 설정. 기본값은 예선·16강·8강 단판, 4강·결승 Bo3.
+- Bo3 는 게임마다 선후공·결과를 `Match.games` 에 기록한다(스키마 v3). 한쪽 2승 또는 3게임이면 끝나고 매치 결과는 승수로 판정, 다음 게임은 직전 게임 진 쪽이 선공. 표시는 ○×△. v3 이전 Bo3 는 `games: []`(매치 결과와 1게임 선후공만 있음).
+- 팀전은 `EventRecord.kind = 'team'`. 라운드마다 내 경기 결과와 `Match.teamResult`(null = 아직 모름)를 기록한다. 팀 부전승은 팀 승. 본선 진행·탈락과 대회 카드의 큰 전적은 팀 결과 기준.
 - Match 의 `date·format·myDeckId` 는 대회 값을 복사한 것. 대회를 수정하면 `repo.updateEvent` 가 함께 갱신한다.
-- 통계: 부전승 제외, 무승부는 판수에 포함, 선후공 승률은 단판만 집계.
+- 통계: 부전승 제외, 무승부는 판수에 포함. 덱별·상성은 매치 단위, 선후공은 게임 단위(단판 1판 + Bo3 각 게임, 게임 기록 없는 Bo3 는 제외). 팀전의 내 경기도 개인 통계에 합친다.
 - 최종 순위는 직접 입력(자동 계산 불가).
 - 대회 종료: 본선 탈락·결승 기록 시 자동, 스위스만으로 끝난 대회는 `EventRecord.closed` 로 직접 종료(스키마 v2).
 - 덱은 삭제하지 않고 숨김(archived) 처리한다.

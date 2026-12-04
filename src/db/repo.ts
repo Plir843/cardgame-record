@@ -5,10 +5,12 @@ import { db } from './db'
 import type {
   Deck,
   EventRecord,
+  Game,
   ID,
   LossTag,
   Match,
   MatchFormat,
+  Outcome,
   Result,
   Stage,
   TurnOrder,
@@ -68,7 +70,7 @@ export async function updateDeck(
 
 // ───────── 대회 ─────────
 
-export type EventInput = Pick<EventRecord, 'name' | 'date' | 'store' | 'format' | 'myDeckId'>
+export type EventInput = Pick<EventRecord, 'name' | 'date' | 'store' | 'format' | 'kind' | 'myDeckId'>
 export type EventPatch = Partial<
   EventInput & Pick<EventRecord, 'finalRank' | 'participants' | 'memo' | 'closed'>
 >
@@ -80,6 +82,7 @@ export async function createEvent(input: EventInput): Promise<EventRecord> {
     date: input.date,
     store: clean(input.store),
     format: clean(input.format),
+    kind: input.kind,
     myDeckId: input.myDeckId,
     finalRank: null,
     participants: null,
@@ -147,6 +150,10 @@ export interface MatchInput {
   oppDeckId: ID | null
   turnOrder: TurnOrder | null
   result: Result
+  /** Bo3 게임별 기록 (없으면 빈 배열) */
+  games?: Game[]
+  /** 팀전의 팀 결과 */
+  teamResult?: Outcome | null
   lossTagIds?: ID[]
   memo?: string
   /** 단독 기록일 때만 사용 (대회 라운드는 대회 값을 복사한다) */
@@ -174,6 +181,8 @@ export async function addMatch(input: MatchInput): Promise<Match> {
       oppDeckId: input.oppDeckId,
       turnOrder: input.turnOrder,
       result: input.result,
+      games: input.games ?? [],
+      teamResult: input.teamResult ?? null,
       lossTagIds: input.lossTagIds ?? [],
       memo: input.memo ?? '',
       createdAt: now(),
@@ -221,6 +230,8 @@ export type MatchPatch = Partial<
     | 'oppDeckId'
     | 'turnOrder'
     | 'result'
+    | 'games'
+    | 'teamResult'
     | 'lossTagIds'
     | 'memo'
     | 'date'

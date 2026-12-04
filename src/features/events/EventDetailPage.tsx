@@ -29,12 +29,18 @@ export default function EventDetailPage() {
 
   const deckName = deckNamer(decks)
   const matches = sortMatches(allMatches.filter((m) => m.eventId === event.id))
-  const summary = summarizeEvent(matches)
-  const next = nextAction(matches, event.closed)
+  const isTeam = event.kind === 'team'
+  const summary = summarizeEvent(matches, event.kind)
+  const next = nextAction(matches, event.closed, event.kind)
   const hasTop = matches.some((m) => m.stage !== 'swiss')
   const swissCount = matches.filter((m) => m.stage === 'swiss').length
   const entry = (stage: string) => `/events/${event.id}/match/new?stage=${stage}`
-  const meta = [formatDate(event.date), event.store, event.format].filter(Boolean).join(' · ')
+  const meta = [formatDate(event.date), isTeam && '팀전', event.store, event.format]
+    .filter(Boolean)
+    .join(' · ')
+  // 팀전은 팀 전적이 대회 결과이고, 내 개인 전적은 보조로 보여준다
+  const mainRecord = summary.team ?? summary.total
+  const swissRecord = summary.teamSwiss ?? summary.swiss
 
   const copy = async () => {
     const ok = await copyText(shareText(event, matches, deckName))
@@ -72,11 +78,16 @@ export default function EventDetailPage() {
         <section className={`${cardCls} p-4`}>
           <p className="text-[14px] text-ink-2">{deckName(event.myDeckId)}</p>
           <p className="mt-1 text-[34px] font-bold leading-none tabular-nums">
-            {matches.length > 0 ? recordText(summary.total) : '기록 전'}
+            {matches.length === 0 ? '기록 전' : `${isTeam ? '팀 ' : ''}${recordText(mainRecord)}`}
           </p>
-          {summary.topLabel && (
+          {(isTeam || summary.topLabel) && matches.length > 0 && (
             <p className="mt-2 text-[15px] text-ink-2">
-              예선 {recordShort(summary.swiss)} · {summary.topLabel}
+              {[
+                isTeam && `개인 ${recordText(summary.total)}`,
+                summary.topLabel && `예선 ${recordShort(swissRecord)} · ${summary.topLabel}`,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
             </p>
           )}
           <RankInputs key={event.id} event={event} />
@@ -102,7 +113,7 @@ export default function EventDetailPage() {
             <ul className={`${cardCls} divide-y divide-line overflow-hidden`}>
               {matches.map((m) => (
                 <li key={m.id}>
-                  <MatchRow match={m} oppName={deckName(m.oppDeckId)} />
+                  <MatchRow match={m} oppName={deckName(m.oppDeckId)} team={isTeam} />
                 </li>
               ))}
             </ul>
@@ -215,7 +226,7 @@ function RankInputs({ event }: { event: EventRecord }) {
         aria-label="참가자 수"
         onChange={(e) => save('participants', e.target.value)}
       />
-      <span>명</span>
+      <span>{event.kind === 'team' ? '팀' : '명'}</span>
     </div>
   )
 }

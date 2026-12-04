@@ -91,14 +91,16 @@ export default function StatsPage() {
         </section>
 
         <section>
-          <h2 className={sectionTitleCls}>선공/후공 (단판 기준)</h2>
+          <h2 className={sectionTitleCls}>선공/후공 (게임 단위)</h2>
           <div className={`${cardCls} divide-y divide-line`}>
             <RateRow label="선공" tally={stats.first} />
             <RateRow label="후공" tally={stats.second} />
           </div>
           {totalOf(stats.bo3) > 0 && (
-            <p className="mt-2 text-[13px] text-ink-2">
-              Bo3 매치 {recordText(stats.bo3)} 는 1게임 선후공이 승패를 결정하지 않아 여기서 제외했습니다.
+            <p className="mt-2 text-[13px] leading-relaxed text-ink-2">
+              단판은 1판, Bo3 는 게임마다 1판으로 셉니다. Bo3 매치 전적 {recordText(stats.bo3)}.
+              {stats.bo3WithoutGames > 0 &&
+                ` 게임 기록이 없는 Bo3 ${stats.bo3WithoutGames}매치는 선후공을 알 수 없어 뺐습니다.`}
             </p>
           )}
         </section>
@@ -124,7 +126,7 @@ export default function StatsPage() {
           )}
         </section>
 
-        <p className="pb-2 text-[13px] text-ink-2">부전승은 통계에서 제외하고, 무승부는 판수에 포함합니다.</p>
+        <p className="pb-2 text-[13px] text-ink-2">부전승은 통계에서 제외하고, 무승부는 판수에 포함합니다. 팀전의 내 경기도 함께 셉니다.</p>
       </div>
     </>
   )

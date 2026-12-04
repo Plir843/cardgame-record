@@ -146,3 +146,79 @@ describe('shareText', () => {
     expect(text.split('\n')[2]).toBe('결승 vs 덱 ×')
   })
 })
+
+describe('팀전', () => {
+  const top = (stage: 'top8' | 'semi' | 'final', result: 'win' | 'loss', teamResult: 'win' | 'loss' | null) =>
+    makeMatch({ stage, result, teamResult })
+
+  it('팀 전적은 팀 결과로 세고, 아직 모르는 라운드는 뺀다', () => {
+    const s = summarizeEvent(
+      [
+        swiss(1, { result: 'loss', teamResult: 'win' }),
+        swiss(2, { result: 'win', teamResult: 'loss' }),
+        swiss(3, { result: 'win', teamResult: null }),
+        swiss(4, { result: 'bye', oppDeckId: null, turnOrder: null }), // 팀 부전승 → 팀 승
+      ],
+      'team',
+    )
+    expect(s.team).toEqual({ win: 2, loss: 1, draw: 0 })
+    expect(s.total).toEqual({ win: 3, loss: 1, draw: 0 })
+  })
+
+  it('개인전이면 팀 전적이 없다', () => {
+    expect(summarizeEvent([swiss(1)]).team).toBeNull()
+  })
+
+  it('본선 진행은 팀 결과 기준: 내가 져도 팀이 이기면 다음 단계', () => {
+    expect(nextAction([top('top8', 'loss', 'win')], false, 'team')).toEqual({ stage: 'semi', label: '4강' })
+    expect(nextAction([top('top8', 'win', 'loss')], false, 'team')).toBeNull()
+  })
+
+  it('팀 결과를 아직 모르면 진행 중으로 보고 다음 단계를 제안한다', () => {
+    expect(nextAction([top('semi', 'loss', null)], false, 'team')).toEqual({ stage: 'final', label: '결승' })
+    expect(nextAction([top('final', 'loss', null)], false, 'team')).toBeNull()
+  })
+
+  it('본선 결과 표시도 팀 결과 기준', () => {
+    expect(summarizeEvent([top('final', 'loss', 'win')], 'team').topLabel).toBe('우승')
+    expect(summarizeEvent([top('semi', 'win', 'loss')], 'team').topLabel).toBe('4강')
+  })
+
+  it('결과 복사에 개인·팀 전적과 라운드별 팀 결과를 적는다', () => {
+    const text = shareText(
+      makeEvent({ kind: 'team', finalRank: 3, participants: 8 }),
+      [
+        swiss(1, { result: 'loss', teamResult: 'win', turnOrder: 'second' }),
+        swiss(2, { result: 'win', teamResult: null }),
+      ],
+      () => '덱',
+    )
+    expect(text.split('\n').slice(1)).toEqual([
+      '덱: 덱 / 개인 1-1 · 팀 1-0 (3위/8팀)',
+      'R1 vs 덱 후 × (팀 ○)',
+      'R2 vs 덱 선 ○',
+    ])
+  })
+})
+
+describe('결과 복사의 Bo3 게임 기록', () => {
+  it('게임 기록이 있으면 게임별 선후공과 ○×를 적는다', () => {
+    const text = shareText(
+      makeEvent(),
+      [
+        makeMatch({
+          stage: 'final',
+          matchFormat: 'bo3',
+          result: 'win',
+          games: [
+            { turnOrder: 'first', result: 'win' },
+            { turnOrder: 'second', result: 'loss' },
+            { turnOrder: 'first', result: 'win' },
+          ],
+        }),
+      ],
+      () => '덱',
+    )
+    expect(text.split('\n')[2]).toBe('결승 vs 덱 Bo3(선○ 후× 선○) ○')
+  })
+})
